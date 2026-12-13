@@ -76,7 +76,12 @@ func prepareDeepSeekResponsesRequest(c *gin.Context, account *Account, body []by
 	}
 	body = restoredBody
 
-	if account == nil || account.Platform != PlatformOpenAI || account.Type != AccountTypeAPIKey {
+	// Key the bridge on the resolved upstream model rather than the account
+	// platform: third-party OpenAI-compatible routes (for example an
+	// opencode_go model mapping such as gpt-5.5 -> deepseek-v4.1-flash) can
+	// also target a DeepSeek model that has no native remote compaction. OAuth
+	// and Codex accounts keep their native compaction path.
+	if account == nil || account.Type != AccountTypeAPIKey {
 		return body, false, nil
 	}
 

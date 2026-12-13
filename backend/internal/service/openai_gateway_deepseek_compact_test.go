@@ -68,6 +68,50 @@ func TestPrepareDeepSeekResponsesRequest_UsesMappedUpstreamModel(t *testing.T) {
 	require.Equal(t, "message", gjson.GetBytes(prepared, "input.0.type").String())
 }
 
+func TestPrepareDeepSeekResponsesRequest_BridgesMappedDeepSeekOnThirdPartyPlatform(t *testing.T) {
+	c, _ := newDeepSeekCompactTestContext()
+	account := newDeepSeekCompactTestAccount(false)
+	// opencode_go accounts map client-visible models onto provider model IDs;
+	// gpt-5.5 is served by deepseek-v4.1-flash, which has no native remote
+	// compaction. The bridge must key on that resolved upstream model instead
+	// of requiring PlatformOpenAI.
+	account.Platform = PlatformOpenCodeGo
+	account.Credentials["base_url"] = "https://opencode.ai/zen/go/v1"
+	account.Credentials["model_mapping"] = map[string]any{
+		"gpt-5.5": "deepseek-v4.1-flash",
+	}
+	body := []byte(`{
+		"model":"gpt-5.5",
+		"stream":true,
+		"input":[
+			{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]},
+			{"type":"compaction_trigger"}
+		]
+	}`)
+
+	prepared, bridged, err := prepareDeepSeekResponsesRequest(c, account, body)
+	require.NoError(t, err)
+	require.True(t, bridged)
+	require.True(t, isDeepSeekLocalCompactBridge(c))
+	require.False(t, gjson.GetBytes(prepared, "stream").Bool())
+	require.Len(t, gjson.GetBytes(prepared, "input").Array(), 2)
+	require.Equal(t, "hello", gjson.GetBytes(prepared, "input.0.content.0.text").String())
+	require.Contains(t, gjson.GetBytes(prepared, "input.1.content.0.text").String(), "CONTEXT CHECKPOINT COMPACTION")
+}
+
+func TestPrepareDeepSeekResponsesRequest_LeavesOAuthDeepSeekUntouched(t *testing.T) {
+	c, _ := newDeepSeekCompactTestContext()
+	account := newDeepSeekCompactTestAccount(false)
+	account.Type = AccountTypeOAuth
+	body := []byte(`{"model":"deepseek-v4-flash","stream":true,"input":[{"type":"compaction_trigger"}]}`)
+
+	prepared, bridged, err := prepareDeepSeekResponsesRequest(c, account, body)
+	require.NoError(t, err)
+	require.False(t, bridged)
+	require.Equal(t, body, prepared)
+	require.False(t, isDeepSeekLocalCompactBridge(c))
+}
+
 func TestPrepareDeepSeekResponsesRequest_LeavesNonDeepSeekCompactUntouched(t *testing.T) {
 	c, _ := newDeepSeekCompactTestContext()
 	account := newDeepSeekCompactTestAccount(false)
